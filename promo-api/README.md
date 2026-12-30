@@ -6,6 +6,8 @@ Small Cloudflare Worker that hands out Google Play promo codes for the Facebook 
 
 Each code is given out once, to one device. The same device id always gets that same code again, so a refresh shows it. One IP may receive up to `MAX_PER_IP` different codes (default 5, set in `wrangler.toml`). That cap is there because mobile carriers put many unrelated people behind one address. A further device on that network gets HTTP 429 and no code. It can try again from a different connection. A device that already has a code still sees its own code.
 
+The giveaway ends at `GIVEAWAY_ENDS_AT` in `src/index.js`. That instant is 00:00 America/New_York on January 1, 2027 (05:00 UTC). After that, `POST /claim` returns HTTP 410 `{ "error": "giveaway_ended" }` and does not return or consume a code. Change that one constant, and the matching constant on `free-code/index.html`, when a new batch is ready. Then deploy the Worker again.
+
 ## What you need
 
 - A Cloudflare account (the free plan covers Workers and D1 for 400 rows)
@@ -101,7 +103,7 @@ npx wrangler dev
 | Request | Result |
 | --- | --- |
 | `GET /status` | Remaining count, digits only. Example: `400` |
-| `POST /claim` | JSON body `{ "deviceId": "<uuid>", "elapsedMs": 2000 }`. Success: `{ "code", "repeat" }`. Sold out: `409` `{ "error": "sold_out" }`. Network cap: `429` `{ "error": "limit" }` (no code consumed). |
+| `POST /claim` | JSON body `{ "deviceId": "<uuid>", "elapsedMs": 2000 }`. Success: `{ "code", "repeat" }`. Sold out: `409` `{ "error": "sold_out" }`. Network cap: `429` `{ "error": "limit" }` (no code consumed). After `GIVEAWAY_ENDS_AT`: `410` `{ "error": "giveaway_ended" }` (no code returned or consumed). |
 | `OPTIONS` | CORS preflight for the allowlist |
 
 `elapsedMs` must be at least `MIN_ELAPSED_MS` (1500). A quicker call gets `{ "error": "too_fast" }` and does not use a code. The page sends how long it has been open.
@@ -127,4 +129,4 @@ D1 runs that statement on its own. Two devices never receive the same code.
 
 ## Tests
 
-`npm test` uses fake `FAKE-0001` style codes in an in-memory SQLite database. It checks concurrent claims, the same device, the per-IP cap (10 devices on one IP get 5 unique codes, then HTTP 429), sold out, `/status`, CORS, and that the raw IP is not stored.
+`npm test` uses fake `FAKE-0001` style codes in an in-memory SQLite database. It checks concurrent claims, the same device, the per-IP cap (10 devices on one IP get 5 unique codes, then HTTP 429), sold out, `/status`, CORS, the giveaway cutoff, and that the raw IP is not stored.
