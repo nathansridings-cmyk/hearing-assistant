@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import worker from "../src/index.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import worker, { GIVEAWAY_ENDS_AT, setNowForTests } from "../src/index.js";
 import { openTestDb, seedFakeCodes } from "./db.js";
 
 const ORIGIN = "https://hearingassistant.app";
@@ -12,6 +12,17 @@ function envFor(db, extra = {}) {
 function uuid(n) {
   return `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
 }
+
+const BEFORE_CUTOFF_MS = Date.parse("2026-12-31T23:59:59.000-05:00");
+const AT_CUTOFF_MS = Date.parse(GIVEAWAY_ENDS_AT);
+
+beforeEach(() => {
+  setNowForTests(() => BEFORE_CUTOFF_MS);
+});
+
+afterEach(() => {
+  setNowForTests();
+});
 
 function claimRequest({ deviceId, elapsedMs = 2000, ip = "203.0.113.10", origin = ORIGIN, body, headers = {} }) {
   const payload = body === undefined ? JSON.stringify({ deviceId, elapsedMs }) : body;
@@ -228,6 +239,39 @@ describe("worker HTTP", () => {
     const noSalt = await worker.fetch(claimRequest({ deviceId: uuid(8), ip: "203.0.113.21" }), envFor(db, { HASH_SALT: "" }));
     expect(noSalt.status).toBe(503);
     expect(await noSalt.json()).toEqual({ error: "not_configured" });
+    expect(await (await worker.fetch(new Request("https://promo.example/status"), env)).text()).toBe("2");
+  });
+
+  it("still claims a code one second before the giveaway cutoff", async () => {
+    const db = openTestDb();
+    seedFakeCodes(db, 2);
+    setNowForTests(() => AT_CUTOFF_MS - 1000);
+    const res = await worker.fetch(claimRequest({ deviceId: uuid(11), ip: "203.0.113.40" }), envFor(db));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.code).toBe("FAKE-0001");
+    expect(body.repeat).toBe(false);
+    expect(await (await worker.fetch(new Request("https://promo.example/status"), envFor(db))).text()).toBe("1");
+  });
+
+  it("stops returning codes at the cutoff, including a repeat claim, and does not consume a code", async () => {
+    const db = openTestDb();
+    seedFakeCodes(db, 3);
+    const env = envFor(db);
+    const first = await worker.fetch(claimRequest({ deviceId: uuid(12), ip: "203.0.113.41" }), env);
+    expect(first.status).toBe(200);
+    const claimed = await first.json();
+    expect(claimed.code).toBe("FAKE-0001");
+
+    setNowForTests(() => AT_CUTOFF_MS);
+    const endedNew = await worker.fetch(claimRequest({ deviceId: uuid(13), ip: "203.0.113.42" }), env);
+    expect(endedNew.status).toBe(410);
+    expect(await endedNew.json()).toEqual({ error: "giveaway_ended" });
+    expect(endedNew.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+
+    const endedRepeat = await worker.fetch(claimRequest({ deviceId: uuid(12), ip: "203.0.113.41" }), env);
+    expect(endedRepeat.status).toBe(410);
+    expect(await endedRepeat.json()).toEqual({ error: "giveaway_ended" });
     expect(await (await worker.fetch(new Request("https://promo.example/status"), env)).text()).toBe("2");
   });
 

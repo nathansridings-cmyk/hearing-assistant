@@ -3,6 +3,21 @@ import { claimCode, hashValue, remainingCount } from "./claim.js";
 const PRODUCTION_ORIGIN = "https://hearingassistant.app";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Giveaway ends at 00:00 America/New_York on January 1, 2027 (05:00 UTC).
+// Change this one constant, and the matching constant on free-code/index.html,
+// when a new batch of codes is ready.
+export const GIVEAWAY_ENDS_AT = "2027-01-01T05:00:00.000Z";
+
+let nowMs = () => Date.now();
+
+export function setNowForTests(fn) {
+  nowMs = typeof fn === "function" ? fn : () => Date.now();
+}
+
+export function giveawayHasEnded(now = nowMs()) {
+  return now >= Date.parse(GIVEAWAY_ENDS_AT);
+}
+
 export function originAllowed(origin) {
   if (!origin || origin === "null") return false;
   if (origin === PRODUCTION_ORIGIN) return true;
@@ -100,6 +115,10 @@ export default {
 async function handleClaim(request, env, origin) {
   if (origin && !originAllowed(origin)) {
     return json(403, { error: "forbidden" }, origin);
+  }
+
+  if (giveawayHasEnded()) {
+    return json(410, { error: "giveaway_ended" }, origin);
   }
 
   const contentType = request.headers.get("Content-Type") || "";

@@ -12,6 +12,27 @@
   <link rel="icon" href="../logo-192.png" type="image/png" sizes="192x192">
   <link rel="apple-touch-icon" href="../logo-192.png">
   <link rel="stylesheet" href="../styles.css">
+  <script>
+    // Giveaway ends at 00:00 America/New_York on January 1, 2027 (05:00 UTC).
+    // Change this one constant, and the matching constant in promo-api/src/index.js,
+    // when a new batch of codes is ready.
+    window.GIVEAWAY_ENDS_AT = "2027-01-01T05:00:00.000Z";
+    (function () {
+      var now = Date.now();
+      var host = location.hostname;
+      if (host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]") {
+        var override = new URLSearchParams(location.search).get("now");
+        var parsed = override ? Date.parse(override) : NaN;
+        if (Number.isFinite(parsed)) {
+          now = parsed;
+          window.giveawayClockOverrideMs = now;
+        }
+      }
+      if (now >= Date.parse(window.GIVEAWAY_ENDS_AT)) {
+        document.documentElement.classList.add("giveaway-ended");
+      }
+    })();
+  </script>
 </head>
 <body class="guide-page free-code-page">
   <a class="skip-link" href="#main">Skip to main content</a>
@@ -39,8 +60,8 @@
         <p class="eyebrow">Hearing Assistant</p>
         <h1 id="free-code-title">Get a free Android code</h1>
         <p class="platform-flag">Android only (Google Play)</p>
-        <p>One free code for the Hearing Assistant app. Each person gets one code.</p>
-        <p>Codes expire December 31, 2026.</p>
+        <p id="intro-offer">One free code for the Hearing Assistant app. Each person gets one code.</p>
+        <p class="expiry-line">Codes expire December 31, 2026.</p>
       </div>
     </section>
 
@@ -85,6 +106,17 @@
           <div id="panel-error" hidden>
             <p id="error-text" class="error-box" role="alert"></p>
             <button type="button" class="get-code-button" id="try-again">Try again</button>
+          </div>
+
+          <div id="panel-ended" hidden>
+            <p class="ended-title">The free code giveaway has ended.</p>
+            <p class="ended-copy">More free codes should be available by the end of January 2027.</p>
+            <div class="soldout-actions">
+              <a class="play-badge" href="https://play.google.com/store/apps/details?id=com.nathanridings.hearingassistant" target="_blank" rel="noopener">
+                <img src="../images/en_badge_web_generic.png" width="646" height="250" alt="Get it on Google Play">
+              </a>
+              <a class="listing-link" href="https://play.google.com/store/apps/details?id=com.nathanridings.hearingassistant" target="_blank" rel="noopener">Get it on Google Play</a>
+            </div>
           </div>
 
           <noscript>
@@ -141,7 +173,7 @@
           </div>
         </li>
       </ol>
-      <p class="note"><strong>Codes expire December 31, 2026.</strong> Hearing Assistant is a sound-amplification app. It is not a hearing aid.</p>
+      <p class="note"><strong class="expiry-line">Codes expire December 31, 2026.</strong> Hearing Assistant is a sound-amplification app. It is not a hearing aid.</p>
       <div class="guide-actions">
         <a class="nav-link" href="../index.html">Back to home</a>
       </div>
@@ -172,11 +204,13 @@
     const demoMode = API.length === 0;
     const demoState = demoMode ? new URLSearchParams(location.search).get("demo") : "";
 
+    const GIVEAWAY_ENDS_AT = window.GIVEAWAY_ENDS_AT;
     const panels = {
       ready: document.getElementById("panel-ready"),
       code: document.getElementById("panel-code"),
       soldout: document.getElementById("panel-soldout"),
       error: document.getElementById("panel-error"),
+      ended: document.getElementById("panel-ended"),
     };
     const remainingEl = document.getElementById("remaining");
     const codeEl = document.getElementById("code-value");
@@ -283,6 +317,24 @@
       showPanel("soldout");
     }
 
+    function currentTimeMs() {
+      return typeof window.giveawayClockOverrideMs === "number" ? window.giveawayClockOverrideMs : Date.now();
+    }
+
+    function giveawayEnded() {
+      return currentTimeMs() >= Date.parse(GIVEAWAY_ENDS_AT);
+    }
+
+    function showEnded() {
+      document.documentElement.classList.add("giveaway-ended");
+      remainingEl.textContent = "";
+      const title = document.getElementById("free-code-title");
+      if (title) title.textContent = "Free Android code giveaway";
+      const offer = document.getElementById("intro-offer");
+      if (offer) offer.hidden = true;
+      showPanel("ended");
+    }
+
     function showError(message) {
       errorText.textContent = message;
       showPanel("error");
@@ -319,6 +371,10 @@
     }
 
     async function requestCode() {
+      if (giveawayEnded()) {
+        showEnded();
+        return;
+      }
       if (busy) return;
       const elapsed = Date.now() - startedAt;
       if (elapsed < MIN_ELAPSED_MS) {
@@ -355,6 +411,10 @@
           data = await res.json();
         } catch {
           data = null;
+        }
+        if ((data && data.error === "giveaway_ended") || res.status === 410) {
+          showEnded();
+          return;
         }
         if (data && data.error === "limit") {
           showError("Too many codes have been claimed from this network. Please try again from a different connection.");
@@ -410,19 +470,27 @@
     document.getElementById("try-again").addEventListener("click", requestCode);
     document.getElementById("show-mine").addEventListener("click", requestCode);
 
-    loadStatus().then((remaining) => {
-      showRemaining(remaining);
-      const saved = readSavedCode();
-      if (demoState !== "soldout" && saved && CODE_RE.test(saved)) {
-        showCode(saved);
-        return;
-      }
-      if (demoState === "soldout" || remaining === 0) {
-        showSoldOut();
-        return;
-      }
-      showReady();
-    });
+    if (giveawayEnded()) {
+      showEnded();
+    } else {
+      loadStatus().then((remaining) => {
+        if (giveawayEnded()) {
+          showEnded();
+          return;
+        }
+        showRemaining(remaining);
+        const saved = readSavedCode();
+        if (demoState !== "soldout" && saved && CODE_RE.test(saved)) {
+          showCode(saved);
+          return;
+        }
+        if (demoState === "soldout" || remaining === 0) {
+          showSoldOut();
+          return;
+        }
+        showReady();
+      });
+    }
   </script>
 </body>
 </html>
